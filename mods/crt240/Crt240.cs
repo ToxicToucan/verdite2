@@ -32,7 +32,7 @@ public sealed class Crt240Mod : IMod
         _tick = null;
         _menuUp = false;
         if (_heldMouse) { _heldMouse = false; Mouse.Suspend(false); }
-        NarrowSidebar(false);
+        FitSettings(false);
         if (_small) { PixelFont.Use(false); SetScale(_normalScale); }
         _small = false; _tried = false;
     }
@@ -88,7 +88,7 @@ public sealed class Crt240Mod : IMod
         _small = small;
         try { PixelFont.Use(small); if (small) ImGui.GetIO().FontGlobalScale = 1f; }
         catch (Exception ex) { Console.WriteLine("[crt240] pixel font unavailable, using the normal one: " + ex.Message); }
-        try { NarrowSidebar(small); } catch (Exception ex) { Console.WriteLine("[crt240] settings list left as it is: " + ex.Message); }
+        try { FitSettings(small); } catch (Exception ex) { Console.WriteLine("[crt240] settings window left as it is: " + ex.Message); }
         Console.WriteLine($"[crt240] menu scale {(small ? SmallScale : _normalScale)} for {h} lines");
     }
 
@@ -108,38 +108,68 @@ public sealed class Crt240Mod : IMod
         else if (!up && _heldMouse) { _heldMouse = false; Mouse.Suspend(false); }
     }
 
-    // The Settings window's list is a fixed 180 wide, more than half of a 320 screen.
-    static IDisposable? _sidebar;
+    // The Settings window on a 320 screen: its list is a fixed 180 wide, more than half
+    // of it, and the page beside it cuts off what does not fit. Narrow the one, and give
+    // the other a horizontal scroll bar.
+    static IDisposable? _sidebar, _content;
 
-    static void NarrowSidebar(bool on)
+    static void FitSettings(bool on)
     {
-        if (on == (_sidebar != null)) return;
-        if (!on) { _sidebar!.Dispose(); _sidebar = null; return; }
-        var m = typeof(PopupManager).Assembly.GetType("RecompOne.Runtime.Host.Window.SettingsPopup")
-            ?.GetMethod("DrawSidebar", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-        if (m == null) { Console.WriteLine("[crt240] settings list not found, left as it is"); return; }
-        // The game's own hooking library, by reflection: mods are not compiled against it.
-        var hook = System.Reflection.Assembly.Load("MonoMod.RuntimeDetour").GetType("MonoMod.RuntimeDetour.ILHook", true)!;
-        foreach (var ctor in hook.GetConstructors())
-        {
-            var ps = ctor.GetParameters();
-            if (ps.Length != 2 || ps[0].ParameterType != typeof(System.Reflection.MethodBase)) continue;
-            var edit = Delegate.CreateDelegate(ps[1].ParameterType, typeof(Crt240Mod).GetMethod(nameof(EditSidebar), System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!);
-            _sidebar = (IDisposable)ctor.Invoke(new object[] { m, edit });
-            return;
-        }
-        Console.WriteLine("[crt240] no hook available, settings list left as it is");
+        if (!on) { _sidebar?.Dispose(); _content?.Dispose(); _sidebar = _content = null; return; }
+        _sidebar ??= Hook("DrawSidebar", 2, nameof(EditSidebar));
+        _content ??= Hook("DrawContent", 1, nameof(EditContent));
     }
 
-    static void EditSidebar(object il)
+    const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+
+    // The game's own hooking library, by reflection: mods are not compiled against it.
+    static IDisposable? Hook(string method, int parameters, string edit)
     {
-        var list = (System.Collections.IEnumerable)il.GetType().GetProperty("Instrs")!.GetValue(il)!;
-        foreach (var i in list)
-        {
-            var operand = i.GetType().GetProperty("Operand")!;
-            if (operand.GetValue(i) is float f && f == 180f) { operand.SetValue(i, 66f); return; }
-        }
-        Console.WriteLine("[crt240] settings list width not found");
+        var popup = typeof(PopupManager).Assembly.GetType("RecompOne.Runtime.Host.Window.SettingsPopup");
+        var m = popup == null ? null : Array.Find(popup.GetMethods(Any), x => x.Name == method && x.GetParameters().Length == parameters);
+        var hook = System.Reflection.Assembly.Load("MonoMod.RuntimeDetour").GetType("MonoMod.RuntimeDetour.ILHook");
+        if (m != null && hook != null)
+            foreach (var ctor in hook.GetConstructors())
+            {
+                var ps = ctor.GetParameters();
+                if (ps.Length != 2 || ps[0].ParameterType != typeof(System.Reflection.MethodBase)) continue;
+                return (IDisposable)ctor.Invoke(new object[] { m, Delegate.CreateDelegate(ps[1].ParameterType, typeof(Crt240Mod).GetMethod(edit, Any)!) });
+            }
+        Console.WriteLine($"[crt240] settings {method} left as it is");
+        return null;
+    }
+
+    static void EditSidebar(object il) => Edit(il, (i, operand) =>
+    {
+        if (operand.GetValue(i) is not float f || f != 180f) return false;
+        operand.SetValue(i, 66f);
+        return true;
+    });
+
+    static void EditContent(object il) => Edit(il, (i, operand) =>
+    {
+        if (operand.GetValue(i)?.ToString()?.Contains("ImGui::BeginChild(") != true) return false;
+        var import = Array.Find(il.GetType().GetMethods(), x => x.Name == "Import" && x.GetParameters() is { Length: 1 } p && p[0].ParameterType == typeof(System.Reflection.MethodBase));
+        if (import == null) return false;
+        operand.SetValue(i, import.Invoke(il, new object[] { typeof(Crt240Mod).GetMethod(nameof(BeginWide))! }));
+        return true;
+    });
+
+    static void Edit(object il, Func<object, System.Reflection.PropertyInfo, bool> change)
+    {
+        foreach (var i in (System.Collections.IEnumerable)il.GetType().GetProperty("Instrs")!.GetValue(il)!)
+            if (change(i, i.GetType().GetProperty("Operand")!)) return;
+        Console.WriteLine("[crt240] settings layout not recognised, left as it is");
+    }
+
+    /// Stands in for the page's ImGui.BeginChild, and has to be public to be called from it.
+    public static bool BeginWide(string id, System.Numerics.Vector2 size, ImGuiChildFlags flags)
+    {
+        // All pages share one scroll position: a click in the list starts the new page at its corner.
+        float left = ImGui.GetCursorScreenPos().X;
+        if (ImGui.IsMouseReleased(ImGuiMouseButton.Left) && ImGui.GetIO().MousePos.X < left && ImGui.GetIO().MouseClickedPos[0].X < left)
+            ImGui.SetNextWindowScroll(System.Numerics.Vector2.Zero);
+        return ImGui.BeginChild(id, size, flags, ImGuiWindowFlags.HorizontalScrollbar);
     }
 
     // The style is baked at the size asked for, then the saved setting is put straight
