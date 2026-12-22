@@ -1,0 +1,7 @@
+{
+  "id": "local.textureslotfix",
+  "name": "Texture slot fix (AMD)",
+  "version": "1.0",
+  "author": "local",
+  "description": "Fixes a black 3D view on AMD OpenGL drivers that refuse to draw when a shader leaves two different texture types on the same slot. Unused shader inputs are moved to free slots. Changes nothing else."
+}

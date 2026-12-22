@@ -1,0 +1,7 @@
+{
+  "id": "local.crt240",
+  "name": "CRT 240p",
+  "version": "1.0",
+  "author": "local",
+  "description": "In exclusive fullscreen on the JVC at a 240-line desktop, runs the game in the 320x240 60 Hz mode so every game pixel is one screen pixel, and gives the F1 menu a small, sharp font that fits. The F1 menu also pauses the game and frees the mouse. The desktop goes back to its own mode when the game closes."
+}
