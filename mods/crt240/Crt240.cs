@@ -24,12 +24,15 @@ public sealed class Crt240Mod : IMod
     static bool _small;
     static int _frame;
 
-    public void OnLoad() { _tick = _ => Tick(); Event.AddListener(_tick); Console.WriteLine("[crt240] loaded"); }
+    public void OnLoad() { _tick = _ => Tick(); Event.AddListener(_tick); Try(CrtBlur.Start); Console.WriteLine("[crt240] loaded"); }
+
+    static void Try(Action a) { try { a(); } catch (Exception ex) { Console.WriteLine("[crt240] " + ex.Message); } }
 
     public void OnUnload()
     {
         if (_tick != null) Event.RemoveListener(_tick);
         _tick = null;
+        Try(CrtBlur.Stop);
         _menuUp = false;
         if (_heldMouse) { _heldMouse = false; Mouse.Suspend(false); }
         FitSettings(false);
@@ -37,7 +40,7 @@ public sealed class Crt240Mod : IMod
         _small = false; _tried = false;
     }
 
-    public void DrawSettings() { }
+    public void DrawSettings() => CrtBlur.Sliders();
 
     static void Tick()
     {
